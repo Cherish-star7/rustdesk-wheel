@@ -55,11 +55,23 @@ jobs:
           channel: "stable"
           flutter-version: "3.22.3"
 
+      - name: Cache cargo bridge codegen tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-expand
+            ~/.cargo/bin/flutter_rust_bridge_codegen
+          key: frb-tools-${{ env.RUST_VERSION }}-${{ env.CARGO_EXPAND_VERSION }}-${{ env.FLUTTER_RUST_BRIDGE_VERSION }}
+
       - name: Install flutter_rust_bridge_codegen and Dart deps
         shell: bash
         run: |
-          cargo install cargo-expand --version ${{ env.CARGO_EXPAND_VERSION }} --locked
-          cargo install flutter_rust_bridge_codegen --version ${{ env.FLUTTER_RUST_BRIDGE_VERSION }} --features "uuid" --locked
+          if [ ! -x ~/.cargo/bin/cargo-expand ]; then
+            cargo install cargo-expand --version ${{ env.CARGO_EXPAND_VERSION }} --locked
+          fi
+          if [ ! -x ~/.cargo/bin/flutter_rust_bridge_codegen ]; then
+            cargo install flutter_rust_bridge_codegen --version ${{ env.FLUTTER_RUST_BRIDGE_VERSION }} --features "uuid" --locked
+          fi
           sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
           git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
           pushd flutter && flutter pub get --enforce-lockfile && popd
@@ -147,12 +159,26 @@ jobs:
         run: |
           export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
           sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
-          sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
+          # 生成独立正式 Release 签名密钥，避免 CN=Android Debug 证书特征
+          keytool -genkeypair -v \
+            -keystore ./flutter/android/app/wheel-release.jks \
+            -alias wheelrelease \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass wheel2026release -keypass wheel2026release \
+            -dname "CN=WheelClient, OU=Mobile, O=Personal, L=Wuhan, ST=Hubei, C=CN"
+          printf 'storePassword=wheel2026release\nkeyPassword=wheel2026release\nkeyAlias=wheelrelease\nstoreFile=wheel-release.jks\n' > ./flutter/android/key.properties
           pushd flutter
           flutter build apk --release --target-platform android-arm64 --split-per-abi
           mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../rustdesk-1.5.4-wheel-arm64.apk
           popd
           ls -lh ./rustdesk-1.5.4-wheel-arm64.apk
+          AAPT2=$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 | sort -V | tail -n 1)
+          if [ -n "$AAPT2" ]; then
+            echo "=== APK Permissions ==="
+            "$AAPT2" dump permissions ./rustdesk-1.5.4-wheel-arm64.apk
+            echo "=== APK Badging ==="
+            "$AAPT2" dump badging ./rustdesk-1.5.4-wheel-arm64.apk | head -n 40
+          fi
 
       - name: Upload custom APK artifact
         uses: actions/upload-artifact@v4

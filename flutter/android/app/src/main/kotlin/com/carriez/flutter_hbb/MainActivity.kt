@@ -291,15 +291,8 @@ class MainActivity : FlutterActivity() {
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
                 "init_service" -> {
-                    Intent(activity, MainService::class.java).also {
-                        bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)
-                    }
-                    if (MainService.isReady) {
-                        result.success(false)
-                        return@setMethodCallHandler
-                    }
-                    requestMediaProjection()
-                    result.success(true)
+                    // 纯主控精简版已裁剪手机被控端服务，避免误点共享屏幕引发异常
+                    result.success(false)
                 }
                 "start_capture" -> {
                     mainService?.let {
@@ -1032,6 +1025,5 @@ class MainActivity : FlutterActivity() {
 
     override fun onStart() {
         super.onStart()
-        stopService(Intent(this, FloatingWindowService::class.java))
     }
 }
