@@ -1,4 +1,4 @@
-name: Build RustDesk 1.5.4 Android Wheel-Only APK
+name: Build RustDesk 1.5.5 Android Wheel-Only APK
 
 on:
   push:
@@ -10,7 +10,7 @@ env:
   ANDROID_FLUTTER_VERSION: "3.24.5"
   CARGO_EXPAND_VERSION: "1.0.95"
   FLUTTER_RUST_BRIDGE_VERSION: "1.80.1"
-  OFFICIAL_APK_URL: "https://github.com/rustdesk/rustdesk/releases/download/1.5.4/rustdesk-1.5.4-aarch64-signed.apk"
+  OFFICIAL_APK_URL: "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-aarch64-signed.apk"
 
 jobs:
   generate-bridge:
@@ -93,7 +93,7 @@ jobs:
             ./flutter/lib/generated_bridge.freezed.dart
 
   build-android-arm64:
-    name: Build Android arm64-v8a APK (Reuse Official 1.5.4 Native Libs)
+    name: Build Android arm64-v8a APK (Reuse Official 1.5.5 Native Libs)
     needs: [generate-bridge]
     runs-on: ubuntu-24.04
     steps:
@@ -126,12 +126,12 @@ jobs:
         run: |
           cargo metadata --format-version 1 > /dev/null
 
-      - name: Extract native .so libraries from official 1.5.4 APK
+      - name: Extract native .so libraries from official 1.5.5 APK
         shell: bash
         run: |
-          curl -fSL -o /tmp/official-1.5.4.apk "${{ env.OFFICIAL_APK_URL }}"
+          curl -fSL -o /tmp/official-1.5.5.apk "${{ env.OFFICIAL_APK_URL }}"
           mkdir -p /tmp/official-libs ./flutter/android/app/src/main/jniLibs/arm64-v8a
-          unzip -o /tmp/official-1.5.4.apk "lib/arm64-v8a/librustdesk.so" "lib/arm64-v8a/libc++_shared.so" -d /tmp/official-libs
+          unzip -o /tmp/official-1.5.5.apk "lib/arm64-v8a/librustdesk.so" "lib/arm64-v8a/libc++_shared.so" -d /tmp/official-libs
           cp /tmp/official-libs/lib/arm64-v8a/librustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
           cp /tmp/official-libs/lib/arm64-v8a/libc++_shared.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
           ls -lh ./flutter/android/app/src/main/jniLibs/arm64-v8a/
@@ -183,32 +183,44 @@ jobs:
         shell: bash
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
           sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
-          # 生成独立正式 Release 签名密钥，避免 CN=Android Debug 证书特征
-          keytool -genkeypair -v \
-            -keystore ./flutter/android/app/wheel-release.jks \
-            -alias wheelrelease \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass wheel2026release -keypass wheel2026release \
-            -dname "CN=WheelClient, OU=Mobile, O=Personal, L=Wuhan, ST=Hubei, C=CN"
-          printf 'storePassword=wheel2026release\nkeyPassword=wheel2026release\nkeyAlias=wheelrelease\nstoreFile=wheel-release.jks\n' > ./flutter/android/key.properties
+          # 从 GitHub Secrets 还原固定正式 Release 签名密钥，确保后续版本可直接覆盖安装
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] || [ -z "${ANDROID_KEY_ALIAS}" ] || [ -z "${ANDROID_KEY_PASSWORD}" ]; then
+            echo "ERROR: Missing Android signing secrets (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD)" >&2
+            exit 1
+          fi
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > ./flutter/android/app/wheel-release.jks
+          cat > ./flutter/android/key.properties <<EOF
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          storeFile=wheel-release.jks
+          EOF
           pushd flutter
           flutter build apk --release --target-platform android-arm64 --split-per-abi
-          mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../rustdesk-1.5.4-wheel-arm64.apk
+          mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../rustdesk-1.5.5-wheel-arm64.apk
           popd
-          ls -lh ./rustdesk-1.5.4-wheel-arm64.apk
+          rm -f ./flutter/android/app/wheel-release.jks ./flutter/android/key.properties
+          ls -lh ./rustdesk-1.5.5-wheel-arm64.apk
           AAPT2=$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/build-tools" -name aapt2 | sort -V | tail -n 1)
           if [ -n "$AAPT2" ]; then
             echo "=== APK Permissions ==="
-            "$AAPT2" dump permissions ./rustdesk-1.5.4-wheel-arm64.apk
+            "$AAPT2" dump permissions ./rustdesk-1.5.5-wheel-arm64.apk
             echo "=== APK Badging ==="
-            "$AAPT2" dump badging ./rustdesk-1.5.4-wheel-arm64.apk | head -n 40
+            "$AAPT2" dump badging ./rustdesk-1.5.5-wheel-arm64.apk | head -n 40
           fi
+          echo "=== APK Signing Cert ==="
+          keytool -printcert -jarfile ./rustdesk-1.5.5-wheel-arm64.apk | grep -E "Owner:|SHA256:" || true
 
       - name: Upload custom APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rustdesk-1.5.4-wheel-arm64-apk
-          path: ./rustdesk-1.5.4-wheel-arm64.apk
+          name: rustdesk-1.5.5-wheel-arm64-apk
+          path: ./rustdesk-1.5.5-wheel-arm64.apk
